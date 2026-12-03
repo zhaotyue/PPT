@@ -44,14 +44,18 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     private var bound = false
     private var peers: List<PeerDevice> = emptyList()
     private var pendingStartAfterPermission = false
-    private var permissionRequestedOnce = false
+    private var askedInitialPermission = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            val localBinder = binder as? WalkieTalkieService.LocalBinder ?: return
-            service = localBinder.getService()
-            bound = true
-            service?.setListener(this@MainActivity)
+            try {
+                val localBinder = binder as? WalkieTalkieService.LocalBinder ?: return
+                service = localBinder.getService()
+                bound = true
+                service?.setListener(this@MainActivity)
+            } catch (e: Exception) {
+                tvStatus.text = "连接对讲服务失败：${e.message ?: "未知错误"}"
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -63,10 +67,17 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContentView(R.layout.activity_main)
+        try {
+            setContentView(R.layout.activity_main)
+            prefs = WalkieTalkiePrefs(this)
+            bindViews()
+            initListeners()
+        } catch (e: Exception) {
+            finish()
+        }
+    }
 
-        prefs = WalkieTalkiePrefs(this)
-
+    private fun bindViews() {
         findViewById<TextView>(R.id.tvTitle).text = getString(R.string.app_name)
         tvOnlineBadge = findViewById(R.id.tvOnlineBadge)
         tvStatus = findViewById(R.id.tvStatus)
@@ -80,7 +91,9 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         btnQuietEnd = findViewById(R.id.btnQuietEnd)
         btnPtt = findViewById(R.id.btnPtt)
         tvPttLabel = findViewById(R.id.tvPttLabel)
+    }
 
+    private fun initListeners() {
         etDeviceLabel.setText(prefs.deviceLabel)
         findViewById<Button>(R.id.btnSaveLabel).setOnClickListener {
             prefs.deviceLabel = etDeviceLabel.text.toString()
@@ -142,11 +155,15 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
 
     override fun onStart() {
         super.onStart()
-        if (!permissionRequestedOnce && !hasAllInitialPermissions()) {
-            permissionRequestedOnce = true
+        startAndBindWalkieService()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && !askedInitialPermission && !hasAllInitialPermissions()) {
+            askedInitialPermission = true
             requestNeededPermissions()
         }
-        startAndBindWalkieService()
     }
 
     override fun onStop() {
