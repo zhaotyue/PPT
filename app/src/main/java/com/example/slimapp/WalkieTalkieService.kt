@@ -57,6 +57,7 @@ class WalkieTalkieService : Service() {
     private var mediaPlayer: MediaPlayer? = null
 
     private var wifiLock: WifiManager.WifiLock? = null
+    private var multicastLock: WifiManager.MulticastLock? = null
     private var playWakeLock: PowerManager.WakeLock? = null
     private var audioFocusRequest: AudioFocusRequest? = null
 
@@ -103,9 +104,9 @@ class WalkieTalkieService : Service() {
 
     private fun acquireLocks() {
         try {
-            if (wifiLock == null) {
-                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
-                if (wm != null) {
+            val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            if (wm != null) {
+                if (wifiLock == null) {
                     @Suppress("DEPRECATION")
                     val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         WifiManager.WIFI_MODE_FULL_HIGH_PERF
@@ -116,9 +117,18 @@ class WalkieTalkieService : Service() {
                         setReferenceCounted(false)
                     }
                 }
-            }
-            if (wifiLock?.isHeld != true) {
-                wifiLock?.acquire()
+                if (wifiLock?.isHeld != true) {
+                    wifiLock?.acquire()
+                }
+
+                if (multicastLock == null) {
+                    multicastLock = wm.createMulticastLock("SlimApp:WalkieMulticastLock").apply {
+                        setReferenceCounted(false)
+                    }
+                }
+                if (multicastLock?.isHeld != true) {
+                    multicastLock?.acquire()
+                }
             }
         } catch (_: Exception) {
         }
@@ -137,7 +147,7 @@ class WalkieTalkieService : Service() {
         }
     }
 
-    private fun holdPlayWakeLock(timeoutMs: Long = 20_000L) {
+    private fun holdPlayWakeLock(timeoutMs: Long = 25_000L) {
         try {
             if (playWakeLock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -165,18 +175,25 @@ class WalkieTalkieService : Service() {
     private fun releaseAllLocks() {
         releasePlayWakeLock()
         try {
+            if (multicastLock?.isHeld == true) {
+                multicastLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        try {
             if (wifiLock?.isHeld == true) {
                 wifiLock?.release()
             }
         } catch (_: Exception) {
         }
+        multicastLock = null
         wifiLock = null
         playWakeLock = null
     }
 
-    private fun requestPlaybackAudioFocus(): AudioManager? {
-        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
-        return try {
+    private fun requestPlaybackAudioFocus() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val attrs = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -196,9 +213,7 @@ class WalkieTalkieService : Service() {
                     AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
                 )
             }
-            am
         } catch (_: Exception) {
-            am
         }
     }
 
@@ -455,7 +470,6 @@ class WalkieTalkieService : Service() {
         }
     }
 
-    /** 免打扰/静音防漏听：若媒体音量低于设定阈值则自动拉起 */
     private fun ensureMinimumMediaVolume() {
         try {
             val audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
