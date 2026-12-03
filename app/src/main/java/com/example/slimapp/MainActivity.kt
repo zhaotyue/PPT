@@ -44,18 +44,13 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     private var bound = false
     private var peers: List<PeerDevice> = emptyList()
     private var pendingStartAfterPermission = false
-    private var askedInitialPermission = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            try {
-                val localBinder = binder as? WalkieTalkieService.LocalBinder ?: return
-                service = localBinder.getService()
-                bound = true
-                service?.setListener(this@MainActivity)
-            } catch (e: Exception) {
-                tvStatus.text = "连接对讲服务失败：${e.message ?: "未知错误"}"
-            }
+            val localBinder = binder as? WalkieTalkieService.LocalBinder ?: return
+            service = localBinder.getService()
+            bound = true
+            service?.setListener(this@MainActivity)
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -67,17 +62,10 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        try {
-            setContentView(R.layout.activity_main)
-            prefs = WalkieTalkiePrefs(this)
-            bindViews()
-            initListeners()
-        } catch (e: Exception) {
-            finish()
-        }
-    }
+        setContentView(R.layout.activity_main)
 
-    private fun bindViews() {
+        prefs = WalkieTalkiePrefs(this)
+
         findViewById<TextView>(R.id.tvTitle).text = getString(R.string.app_name)
         tvOnlineBadge = findViewById(R.id.tvOnlineBadge)
         tvStatus = findViewById(R.id.tvStatus)
@@ -91,9 +79,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         btnQuietEnd = findViewById(R.id.btnQuietEnd)
         btnPtt = findViewById(R.id.btnPtt)
         tvPttLabel = findViewById(R.id.tvPttLabel)
-    }
 
-    private fun initListeners() {
         etDeviceLabel.setText(prefs.deviceLabel)
         findViewById<Button>(R.id.btnSaveLabel).setOnClickListener {
             prefs.deviceLabel = etDeviceLabel.text.toString()
@@ -151,31 +137,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         }
 
         setupPttTouch()
-    }
-
-    override fun onStart() {
-        super.onStart()
-        startAndBindWalkieService()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && !askedInitialPermission && !hasAllInitialPermissions()) {
-            askedInitialPermission = true
-            requestNeededPermissions()
-        }
-    }
-
-    override fun onStop() {
-        if (bound) {
-            service?.setListener(null)
-            try {
-                unbindService(connection)
-            } catch (_: Exception) {
-            }
-            bound = false
-        }
-        super.onStop()
+        ensureRuntimePermissionsAndStartService()
     }
 
     private fun setupPttTouch() {
@@ -218,16 +180,6 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun hasAllInitialPermissions(): Boolean {
-        if (!hasAudioPermission()) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return false
-        }
-        return true
-    }
-
     private fun requestNeededPermissions() {
         val list = mutableListOf<String>()
         if (!hasAudioPermission()) {
@@ -239,10 +191,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (list.isNotEmpty()) {
-            try {
-                requestPermissions(list.toTypedArray(), REQ_PERMISSIONS)
-            } catch (_: Exception) {
-            }
+            requestPermissions(list.toTypedArray(), REQ_PERMISSIONS)
         }
     }
 
@@ -263,6 +212,16 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
                 }
             }
         }
+    }
+
+    private fun ensureRuntimePermissionsAndStartService() {
+        if (!hasAudioPermission() ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        ) {
+            requestNeededPermissions()
+        }
+        startAndBindWalkieService()
     }
 
     private fun startAndBindWalkieService() {
@@ -333,6 +292,18 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
 
     override fun onRecordingStateChanged(isRecording: Boolean) {
         tvPttLabel.text = if (isRecording) "正在录音…松开发送" else "按住说话"
+    }
+
+    override fun onDestroy() {
+        if (bound) {
+            service?.setListener(null)
+            try {
+                unbindService(connection)
+            } catch (_: Exception) {
+            }
+            bound = false
+        }
+        super.onDestroy()
     }
 
     companion object {
