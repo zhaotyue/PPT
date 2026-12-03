@@ -97,7 +97,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="16dp"
-            android:text="来电音量自动兜底：65%"
+            android:text="来电音量：65%"
             android:textSize="13sp" />
 
         <SeekBar
@@ -112,7 +112,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="14dp"
-            android:text="启用安静时段（时段内不自动拉起音量与播放）" />
+            android:text="安静时段（时段内不自动拉起音量与播放）" />
 
         <LinearLayout
             android:layout_width="match_parent"
