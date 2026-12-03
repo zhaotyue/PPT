@@ -44,6 +44,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     private var bound = false
     private var peers: List<PeerDevice> = emptyList()
     private var pendingStartAfterPermission = false
+    private var pendingServiceStartAfterPermission = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -137,7 +138,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         }
 
         setupPttTouch()
-        ensureRuntimePermissionsAndStartService()
+        ensurePermissionsThenStartService()
     }
 
     private fun setupPttTouch() {
@@ -180,6 +181,16 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun hasAllInitialPermissions(): Boolean {
+        if (!hasAudioPermission()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return true
+    }
+
     private fun requestNeededPermissions() {
         val list = mutableListOf<String>()
         if (!hasAudioPermission()) {
@@ -202,6 +213,10 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_PERMISSIONS) {
+            if (pendingServiceStartAfterPermission) {
+                pendingServiceStartAfterPermission = false
+                startAndBindWalkieService()
+            }
             if (hasAudioPermission() && pendingStartAfterPermission) {
                 pendingStartAfterPermission = false
                 service?.startRecording()
@@ -214,14 +229,13 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         }
     }
 
-    private fun ensureRuntimePermissionsAndStartService() {
-        if (!hasAudioPermission() ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-        ) {
+    private fun ensurePermissionsThenStartService() {
+        if (!hasAllInitialPermissions()) {
+            pendingServiceStartAfterPermission = true
             requestNeededPermissions()
+        } else {
+            startAndBindWalkieService()
         }
-        startAndBindWalkieService()
     }
 
     private fun startAndBindWalkieService() {
