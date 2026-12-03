@@ -18,6 +18,7 @@ import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.Spinner
 import android.widget.TextView
@@ -26,6 +27,7 @@ import java.util.Locale
 class MainActivity : Activity(), WalkieTalkieService.Listener {
 
     private lateinit var prefs: WalkieTalkiePrefs
+    private lateinit var tvOnlineBadge: TextView
     private lateinit var tvStatus: TextView
     private lateinit var etDeviceLabel: EditText
     private lateinit var spTargetDevice: Spinner
@@ -35,7 +37,8 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     private lateinit var cbQuietMode: CheckBox
     private lateinit var btnQuietStart: Button
     private lateinit var btnQuietEnd: Button
-    private lateinit var btnPtt: Button
+    private lateinit var btnPtt: LinearLayout
+    private lateinit var tvPttLabel: TextView
 
     private var service: WalkieTalkieService? = null
     private var bound = false
@@ -64,6 +67,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         prefs = WalkieTalkiePrefs(this)
 
         findViewById<TextView>(R.id.tvTitle).text = getString(R.string.app_name)
+        tvOnlineBadge = findViewById(R.id.tvOnlineBadge)
         tvStatus = findViewById(R.id.tvStatus)
         etDeviceLabel = findViewById(R.id.etDeviceLabel)
         spTargetDevice = findViewById(R.id.spTargetDevice)
@@ -74,6 +78,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         btnQuietStart = findViewById(R.id.btnQuietStart)
         btnQuietEnd = findViewById(R.id.btnQuietEnd)
         btnPtt = findViewById(R.id.btnPtt)
+        tvPttLabel = findViewById(R.id.tvPttLabel)
 
         etDeviceLabel.setText(prefs.deviceLabel)
         findViewById<Button>(R.id.btnSaveLabel).setOnClickListener {
@@ -82,12 +87,11 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
             service?.notifyLocalConfigChanged()
         }
 
-        findViewById<Button>(R.id.btnRefreshPeers).setOnClickListener {
+        findViewById<View>(R.id.btnRefreshPeers).setOnClickListener {
             service?.notifyLocalConfigChanged()
             onPeersUpdated(service?.getActivePeers() ?: emptyList())
         }
 
-        // 音量范围映射：SeekBar 0..90 -> 10%..100%
         sbMinVolume.progress = (prefs.minVolumePercent - 10).coerceIn(0, 90)
         updateVolumeText(prefs.minVolumePercent)
         sbMinVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
@@ -259,6 +263,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
 
     override fun onPeersUpdated(peers: List<PeerDevice>) {
         this.peers = peers
+        tvOnlineBadge.text = "● 在线 ${peers.size} 台"
         tvPeersHint.text = "已发现在线设备：${peers.size} 台（同局域网开启本 App 即可自动发现）"
 
         val items = mutableListOf("全部在线设备（广播）")
@@ -278,7 +283,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     }
 
     override fun onRecordingStateChanged(isRecording: Boolean) {
-        btnPtt.text = if (isRecording) "正在录音…松开发送" else "按住说话"
+        tvPttLabel.text = if (isRecording) "正在录音…松开发送" else "按住说话"
     }
 
     override fun onDestroy() {
