@@ -14,6 +14,7 @@ import android.os.IBinder
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
@@ -153,7 +154,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
                         pendingStartAfterPermission = true
                         requestNeededPermissions()
                     } else {
-                        vibrateFeedback(25L, 180)
+                        vibrateFeedback(v, 45L, 255, isPressDown = true)
                         tvPttLabel.text = "正在录音…松开发送"
                         tvStatus.text = "正在录音，松开即可发送"
                         service?.startRecording()
@@ -165,7 +166,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
                     if (pendingStartAfterPermission) {
                         pendingStartAfterPermission = false
                     } else {
-                        vibrateFeedback(15L, 110)
+                        vibrateFeedback(v, 25L, 180, isPressDown = false)
                         tvPttLabel.text = "按住说话"
                         val pos = spTargetDevice.selectedItemPosition
                         val sendAll = pos <= 0
@@ -197,7 +198,17 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
             .start()
     }
 
-    private fun vibrateFeedback(durationMs: Long, amplitude: Int) {
+    private fun vibrateFeedback(view: View, durationMs: Long, amplitude: Int, isPressDown: Boolean) {
+        try {
+            val feedbackConstant = if (isPressDown) {
+                HapticFeedbackConstants.LONG_PRESS
+            } else {
+                HapticFeedbackConstants.VIRTUAL_KEY
+            }
+            view.performHapticFeedback(feedbackConstant)
+        } catch (_: Exception) {
+        }
+
         try {
             val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val mgr = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
