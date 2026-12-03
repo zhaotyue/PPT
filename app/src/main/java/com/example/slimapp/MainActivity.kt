@@ -10,9 +10,7 @@ import android.content.ServiceConnection
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
 import android.os.IBinder
-import android.os.Looper
 import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
@@ -41,13 +39,6 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     private lateinit var btnQuietEnd: Button
     private lateinit var btnPtt: LinearLayout
     private lateinit var tvPttLabel: TextView
-
-    private val mainHandler = Handler(Looper.getMainLooper())
-    private val delayedPermissionRunnable = Runnable {
-        if (!isFinishing && !isDestroyed && !hasAllInitialPermissions()) {
-            requestNeededPermissions()
-        }
-    }
 
     private var service: WalkieTalkieService? = null
     private var bound = false
@@ -189,16 +180,6 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
-    private fun hasAllInitialPermissions(): Boolean {
-        if (!hasAudioPermission()) return false
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return false
-        }
-        return true
-    }
-
     private fun requestNeededPermissions() {
         val list = mutableListOf<String>()
         if (!hasAudioPermission()) {
@@ -234,11 +215,13 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     }
 
     private fun ensureRuntimePermissionsAndStartService() {
-        startAndBindWalkieService()
-        if (!hasAllInitialPermissions()) {
-            mainHandler.removeCallbacks(delayedPermissionRunnable)
-            mainHandler.postDelayed(delayedPermissionRunnable, 300L)
+        if (!hasAudioPermission() ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+        ) {
+            requestNeededPermissions()
         }
+        startAndBindWalkieService()
     }
 
     private fun startAndBindWalkieService() {
@@ -312,7 +295,6 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     }
 
     override fun onDestroy() {
-        mainHandler.removeCallbacks(delayedPermissionRunnable)
         if (bound) {
             service?.setListener(null)
             try {
