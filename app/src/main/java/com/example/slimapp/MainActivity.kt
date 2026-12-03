@@ -11,6 +11,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.view.MotionEvent
 import android.view.View
 import android.widget.AdapterView
@@ -145,20 +148,25 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         btnPtt.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    v.isPressed = true
+                    animatePttPressed(v, true)
                     if (!hasAudioPermission()) {
                         pendingStartAfterPermission = true
                         requestNeededPermissions()
                     } else {
+                        vibrateFeedback(25L, 180)
+                        tvPttLabel.text = "正在录音…松开发送"
+                        tvStatus.text = "正在录音，松开即可发送"
                         service?.startRecording()
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    v.isPressed = false
+                    animatePttPressed(v, false)
                     if (pendingStartAfterPermission) {
                         pendingStartAfterPermission = false
                     } else {
+                        vibrateFeedback(15L, 110)
+                        tvPttLabel.text = "按住说话"
                         val pos = spTargetDevice.selectedItemPosition
                         val sendAll = pos <= 0
                         val targetId = if (sendAll) "" else (peers.getOrNull(pos - 1)?.deviceId ?: "")
@@ -167,13 +175,47 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    v.isPressed = false
+                    animatePttPressed(v, false)
                     pendingStartAfterPermission = false
+                    tvPttLabel.text = "按住说话"
+                    tvStatus.text = "已取消录音"
                     service?.cancelRecording()
                     true
                 }
                 else -> false
             }
+        }
+    }
+
+    private fun animatePttPressed(view: View, pressed: Boolean) {
+        view.isPressed = pressed
+        val targetScale = if (pressed) 0.95f else 1.0f
+        view.animate()
+            .scaleX(targetScale)
+            .scaleY(targetScale)
+            .setDuration(90L)
+            .start()
+    }
+
+    private fun vibrateFeedback(durationMs: Long, amplitude: Int) {
+        try {
+            val vibrator: Vibrator? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val mgr = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                mgr?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+            if (vibrator == null || !vibrator.hasVibrator()) return
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val amp = amplitude.coerceIn(1, 255)
+                vibrator.vibrate(VibrationEffect.createOneShot(durationMs, amp))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator.vibrate(durationMs)
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -309,6 +351,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     }
 
     override fun onDestroy() {
+        btnPtt.animate().cancel()
         if (bound) {
             service?.setListener(null)
             try {
