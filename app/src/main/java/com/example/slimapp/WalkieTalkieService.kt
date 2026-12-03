@@ -8,14 +8,17 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.MediaRecorder
+import android.net.wifi.WifiManager
 import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import java.io.File
 import java.net.DatagramPacket
 import java.net.DatagramSocket
@@ -53,6 +56,10 @@ class WalkieTalkieService : Service() {
     private var currentRecordFile: File? = null
     private var mediaPlayer: MediaPlayer? = null
 
+    private var wifiLock: WifiManager.WifiLock? = null
+    private var playWakeLock: PowerManager.WakeLock? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+
     @Volatile
     private var isRecording = false
 
@@ -72,6 +79,7 @@ class WalkieTalkieService : Service() {
         super.onCreate()
         prefs = WalkieTalkiePrefs(this)
         running = true
+        acquireLocks()
         createNotificationChannel()
         startForeground(NOTIFICATION_ID, buildNotification(lastStatus))
         startUdpListener()
@@ -83,11 +91,129 @@ class WalkieTalkieService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (!running) {
             running = true
+            acquireLocks()
             startForeground(NOTIFICATION_ID, buildNotification(lastStatus))
             startUdpListener()
             mainHandler.post(pingRunnable)
+        } else {
+            acquireLocks()
         }
         return START_STICKY
+    }
+
+    private fun acquireLocks() {
+        try {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+                if (wm != null) {
+                    @Suppress("DEPRECATION")
+                    val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                    } else {
+                        WifiManager.WIFI_MODE_FULL
+                    }
+                    wifiLock = wm.createWifiLock(mode, "SlimApp:WalkieWifiLock").apply {
+                        setReferenceCounted(false)
+                    }
+                }
+            }
+            if (wifiLock?.isHeld != true) {
+                wifiLock?.acquire()
+            }
+        } catch (_: Exception) {
+        }
+
+        try {
+            if (playWakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                playWakeLock = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "SlimApp:WalkiePlayWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun holdPlayWakeLock(timeoutMs: Long = 20_000L) {
+        try {
+            if (playWakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                playWakeLock = pm?.newWakeLock(
+                    PowerManager.PARTIAL_WAKE_LOCK,
+                    "SlimApp:WalkiePlayWakeLock"
+                )?.apply {
+                    setReferenceCounted(false)
+                }
+            }
+            playWakeLock?.acquire(timeoutMs)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releasePlayWakeLock() {
+        try {
+            if (playWakeLock?.isHeld == true) {
+                playWakeLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releaseAllLocks() {
+        releasePlayWakeLock()
+        try {
+            if (wifiLock?.isHeld == true) {
+                wifiLock?.release()
+            }
+        } catch (_: Exception) {
+        }
+        wifiLock = null
+        playWakeLock = null
+    }
+
+    private fun requestPlaybackAudioFocus(): AudioManager? {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return null
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(attrs)
+                    .setAcceptsDelayedFocusGain(true)
+                    .build()
+                audioFocusRequest = req
+                am.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                am.requestAudioFocus(
+                    null,
+                    AudioManager.STREAM_MUSIC,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+            am
+        } catch (_: Exception) {
+            am
+        }
+    }
+
+    private fun abandonPlaybackAudioFocus() {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { am.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                am.abandonAudioFocus(null)
+            }
+        } catch (_: Exception) {
+        }
     }
 
     fun setListener(l: Listener?) {
@@ -253,6 +379,7 @@ class WalkieTalkieService : Service() {
 
                             val isForMe = decoded.targetId.isEmpty() || decoded.targetId == prefs.selfDeviceId
                             if (isForMe) {
+                                holdPlayWakeLock()
                                 handleIncomingAudio(decoded.senderLabel, decoded.audioBytes)
                             }
                         }
@@ -276,10 +403,12 @@ class WalkieTalkieService : Service() {
         val cal = Calendar.getInstance()
         val nowMinutes = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         if (prefs.isInQuietHours(nowMinutes)) {
+            releasePlayWakeLock()
             publishStatus("安静时段中，已静默忽略来自「$senderLabel」的呼叫")
             return
         }
 
+        requestPlaybackAudioFocus()
         ensureMinimumMediaVolume()
 
         val tempFile = File(cacheDir, "ptt_in_${System.currentTimeMillis()}.m4a")
@@ -288,6 +417,7 @@ class WalkieTalkieService : Service() {
                 tempFile.writeBytes(audioBytes)
                 mediaPlayer?.release()
                 mediaPlayer = MediaPlayer().apply {
+                    setWakeMode(applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
                     setAudioAttributes(
                         AudioAttributes.Builder()
                             .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -299,12 +429,16 @@ class WalkieTalkieService : Service() {
                         mp.release()
                         if (mediaPlayer === mp) mediaPlayer = null
                         tempFile.delete()
+                        abandonPlaybackAudioFocus()
+                        releasePlayWakeLock()
                         publishStatus("局域网对讲就绪")
                     }
                     setOnErrorListener { mp, _, _ ->
                         mp.release()
                         if (mediaPlayer === mp) mediaPlayer = null
                         tempFile.delete()
+                        abandonPlaybackAudioFocus()
+                        releasePlayWakeLock()
                         publishStatus("语音播放失败")
                         true
                     }
@@ -314,6 +448,8 @@ class WalkieTalkieService : Service() {
                 publishStatus("正在播放来自「$senderLabel」的呼叫")
             } catch (_: Exception) {
                 tempFile.delete()
+                abandonPlaybackAudioFocus()
+                releasePlayWakeLock()
                 publishStatus("收到「$senderLabel」语音但播放失败")
             }
         }
@@ -331,7 +467,6 @@ class WalkieTalkieService : Service() {
                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
             }
         } catch (_: SecurityException) {
-            // 部分定制系统在免打扰模式下限制调整音量，安全兜底不崩溃
         } catch (_: Exception) {
         }
     }
@@ -454,6 +589,8 @@ class WalkieTalkieService : Service() {
         running = false
         mainHandler.removeCallbacks(pingRunnable)
         releaseRecorder()
+        abandonPlaybackAudioFocus()
+        releaseAllLocks()
         try {
             mediaPlayer?.release()
         } catch (_: Exception) {
