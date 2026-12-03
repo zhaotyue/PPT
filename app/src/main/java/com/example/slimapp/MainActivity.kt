@@ -44,6 +44,7 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
     private var bound = false
     private var peers: List<PeerDevice> = emptyList()
     private var pendingStartAfterPermission = false
+    private var permissionRequestedOnce = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -137,7 +138,27 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         }
 
         setupPttTouch()
-        ensureRuntimePermissionsAndStartService()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!permissionRequestedOnce && !hasAllInitialPermissions()) {
+            permissionRequestedOnce = true
+            requestNeededPermissions()
+        }
+        startAndBindWalkieService()
+    }
+
+    override fun onStop() {
+        if (bound) {
+            service?.setListener(null)
+            try {
+                unbindService(connection)
+            } catch (_: Exception) {
+            }
+            bound = false
+        }
+        super.onStop()
     }
 
     private fun setupPttTouch() {
@@ -180,6 +201,16 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
     }
 
+    private fun hasAllInitialPermissions(): Boolean {
+        if (!hasAudioPermission()) return false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return false
+        }
+        return true
+    }
+
     private fun requestNeededPermissions() {
         val list = mutableListOf<String>()
         if (!hasAudioPermission()) {
@@ -191,7 +222,10 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
             list.add(Manifest.permission.POST_NOTIFICATIONS)
         }
         if (list.isNotEmpty()) {
-            requestPermissions(list.toTypedArray(), REQ_PERMISSIONS)
+            try {
+                requestPermissions(list.toTypedArray(), REQ_PERMISSIONS)
+            } catch (_: Exception) {
+            }
         }
     }
 
@@ -207,29 +241,27 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
                 service?.startRecording()
             } else {
                 pendingStartAfterPermission = false
-                tvStatus.text = "需要麦克风权限才能按住说话"
+                if (!hasAudioPermission()) {
+                    tvStatus.text = "需要麦克风权限才能按住说话"
+                }
             }
         }
     }
 
-    private fun ensureRuntimePermissionsAndStartService() {
-        if (!hasAudioPermission() ||
-            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
-        ) {
-            requestNeededPermissions()
-        }
-        startAndBindWalkieService()
-    }
-
     private fun startAndBindWalkieService() {
-        val intent = Intent(this, WalkieTalkieService::class.java)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            startForegroundService(intent)
-        } else {
-            startService(intent)
+        try {
+            val intent = Intent(this, WalkieTalkieService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(intent)
+            } else {
+                startService(intent)
+            }
+            if (!bound) {
+                bindService(intent, connection, Context.BIND_AUTO_CREATE)
+            }
+        } catch (e: Exception) {
+            tvStatus.text = "对讲服务启动异常：${e.message ?: "请重试"}"
         }
-        bindService(intent, connection, Context.BIND_AUTO_CREATE)
     }
 
     private fun updateVolumeText(pct: Int) {
@@ -284,15 +316,6 @@ class MainActivity : Activity(), WalkieTalkieService.Listener {
 
     override fun onRecordingStateChanged(isRecording: Boolean) {
         tvPttLabel.text = if (isRecording) "正在录音…松开发送" else "按住说话"
-    }
-
-    override fun onDestroy() {
-        if (bound) {
-            service?.setListener(null)
-            unbindService(connection)
-            bound = false
-        }
-        super.onDestroy()
     }
 
     companion object {
